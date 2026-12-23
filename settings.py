@@ -26,6 +26,7 @@ RULES = {
     ("risk", "active_capital_ratio"): (float, 0.01, 1.0),
     ("risk", "max_daily_loss_ratio"): (float, 0.001, 0.10),
     ("risk", "risk_reward"): (float, 0.5, 20.0),
+    ("screenshots", "folder"): (str, None, None),
     ("bot", "poll_seconds"): (int, 5, 300),
 }
 

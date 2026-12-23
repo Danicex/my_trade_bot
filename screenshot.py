@@ -13,10 +13,13 @@ import sys
 import time
 from datetime import datetime, timezone
 
+import settings
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHART = os.path.join(HERE, "live_trading_session.html")
 IMAGES = os.path.join(HERE, "trade_indicator_img")
-OUT = os.path.join(HERE, "trade_screenshots")
+# folder from config.ini; a relative or empty value is inside the bot folder
+OUT = os.path.join(HERE, os.path.expanduser(settings.load()["folder"] or "trade_screenshots"))
 TRADES_FILE = os.path.join(HERE, "open_trades.json")
 MARKERS = {("buy", "open"): "buy.png", ("buy", "close"): "buy2.png",
            ("sell", "open"): "sell.png", ("sell", "close"): "sell2.png"}
@@ -60,7 +63,9 @@ async (d) => {
     ctx.setLineDash([6, 4]); ctx.beginPath();
     ctx.moveTo(scale.padLeft, y); ctx.lineTo(scale.padLeft + scale.plotW, y);
     ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillText(l.label + ' ' + l.price.toFixed(d.decimals), scale.padLeft + 6, y - 4);
+    // SL label sits under its line so it does not collide with the swing point
+    ctx.fillText(l.label + ' ' + l.price.toFixed(d.decimals), scale.padLeft + 6,
+                 l.label === 'SL' ? y + 13 : y - 4);
   }
   for (const mk of d.markers) {
     const img = new Image(); img.src = mk.image; await img.decode();

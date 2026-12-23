@@ -12,6 +12,7 @@ Copy the files into `~/bot`, then:
     cd ~/bot
     python3 -m venv venv
     ./venv/bin/pip install -r requirements.txt
+    ./venv/bin/playwright install --with-deps chromium    # needed for trade screenshots
     cp env.example .env
     nano .env              # paste App ID and token
     chmod 600 .env
@@ -23,6 +24,10 @@ Backtest again after any change.
 ## 3. Test
     ./venv/bin/python bot.py --check
     ./venv/bin/python backtest.py 180
+
+Check the screenshots (places no trade):
+
+    ./venv/bin/python screenshot.py --test
 
 ## 4. Run all the time
 Create the service (`sudo nano /etc/systemd/system/derivbot.service`),

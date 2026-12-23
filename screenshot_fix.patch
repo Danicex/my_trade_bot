@@ -1,0 +1,88 @@
+diff --git a/.gitignore b/.gitignore
+index 367c3e0..6a2ef5e 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -3,3 +3,4 @@ venv/
+ __pycache__/
+ *.log
+ open_trades.json
++trade_screenshots/
+diff --git a/SETUP.md b/SETUP.md
+index 5f8554d..11cb8df 100644
+--- a/SETUP.md
++++ b/SETUP.md
+@@ -12,6 +12,7 @@ Copy the files into `~/bot`, then:
+     cd ~/bot
+     python3 -m venv venv
+     ./venv/bin/pip install -r requirements.txt
++    ./venv/bin/playwright install --with-deps chromium    # needed for trade screenshots
+     cp env.example .env
+     nano .env              # paste App ID and token
+     chmod 600 .env
+@@ -24,6 +25,10 @@ Backtest again after any change.
+     ./venv/bin/python bot.py --check
+     ./venv/bin/python backtest.py 180
+ 
++Check the screenshots (places no trade):
++
++    ./venv/bin/python screenshot.py --test
++
+ ## 4. Run all the time
+ Create the service (`sudo nano /etc/systemd/system/derivbot.service`),
+ replacing YOURUSER with the output of `whoami`:
+diff --git a/config.ini b/config.ini
+index 34a02fb..c750694 100644
+--- a/config.ini
++++ b/config.ini
+@@ -41,5 +41,9 @@ active_capital_ratio = 0.50
+ max_daily_loss_ratio = 0.02
+ risk_reward = 3.0
+ 
++[screenshots]
++# where trade pictures are saved; leave empty for trade_screenshots inside the bot folder
++folder = /home/tegabytes/Documents/projects/trading-bot/trade_screenshots
++
+ [bot]
+ poll_seconds = 20
+diff --git a/screenshot.py b/screenshot.py
+index dd215bb..b17ed73 100644
+--- a/screenshot.py
++++ b/screenshot.py
+@@ -13,10 +13,13 @@ import sys
+ import time
+ from datetime import datetime, timezone
+ 
++import settings
++
+ HERE = os.path.dirname(os.path.abspath(__file__))
+ CHART = os.path.join(HERE, "live_trading_session.html")
+ IMAGES = os.path.join(HERE, "trade_indicator_img")
+-OUT = os.path.join(HERE, "trade_screenshots")
++# folder from config.ini; a relative or empty value is inside the bot folder
++OUT = os.path.join(HERE, os.path.expanduser(settings.load()["folder"] or "trade_screenshots"))
+ TRADES_FILE = os.path.join(HERE, "open_trades.json")
+ MARKERS = {("buy", "open"): "buy.png", ("buy", "close"): "buy2.png",
+            ("sell", "open"): "sell.png", ("sell", "close"): "sell2.png"}
+@@ -60,7 +63,9 @@ async (d) => {
+     ctx.setLineDash([6, 4]); ctx.beginPath();
+     ctx.moveTo(scale.padLeft, y); ctx.lineTo(scale.padLeft + scale.plotW, y);
+     ctx.stroke(); ctx.setLineDash([]);
+-    ctx.fillText(l.label + ' ' + l.price.toFixed(d.decimals), scale.padLeft + 6, y - 4);
++    // SL label sits under its line so it does not collide with the swing point
++    ctx.fillText(l.label + ' ' + l.price.toFixed(d.decimals), scale.padLeft + 6,
++                 l.label === 'SL' ? y + 13 : y - 4);
+   }
+   for (const mk of d.markers) {
+     const img = new Image(); img.src = mk.image; await img.decode();
+diff --git a/settings.py b/settings.py
+index ac9ab53..a097dcf 100644
+--- a/settings.py
++++ b/settings.py
+@@ -26,6 +26,7 @@ RULES = {
+     ("risk", "active_capital_ratio"): (float, 0.01, 1.0),
+     ("risk", "max_daily_loss_ratio"): (float, 0.001, 0.10),
+     ("risk", "risk_reward"): (float, 0.5, 20.0),
++    ("screenshots", "folder"): (str, None, None),
+     ("bot", "poll_seconds"): (int, 5, 300),
+ }
+ 
