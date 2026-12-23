@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
+import screenshot
 import settings
 import strategy as st
 from deriv import Deriv, DerivError
@@ -187,7 +188,11 @@ def step(api, done_day):
     loss = max(0.0, -sum(float(t["sell_price"]) - float(t["buy_price"]) for t in closed))
 
     log.info("%s confirmed at point %.2f", signal.upper(), st.determine_swing_point(data))
-    log.info("Result: %s", place_trade(api, signal, data, loss))
+    result = place_trade(api, signal, data, loss)
+    log.info("Result: %s", result)
+    if result["status"] == "executed":
+        screenshot.remember(result["contract_id"], signal, SYMBOL,
+                            st.determine_swing_point(data))
     return today
 
 
@@ -227,6 +232,8 @@ def main():
                 api.connect()
             api.call({"ping": 1})
             done_day = step(api, done_day)
+            screenshot.update(api, CANDLE_SECONDS,
+                              (st.SESSION_START_HOUR, st.SESSION_END_HOUR))
         except KeyboardInterrupt:
             break
         except Exception as e:      # network drop etc: reconnect and carry on
