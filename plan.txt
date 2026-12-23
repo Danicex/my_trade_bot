@@ -1,0 +1,5 @@
+my current goal is to view the trades taken by the bot in a chart 
+i have a live_trading_session.html file it shows the live chat 
+i want the the bot to take a screen shut of the trade position in the chart it should use the png images to mark trade intries and closes 
+this means it will be 2 screenshot per trades open and close. 
+store the screenshots in the trade_screenshots folder

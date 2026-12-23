@@ -1,0 +1,1146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Trading Session Chart + Multi-Source Fallback</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background-color: #000000;
+    color: #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background-color: #050505;
+    border-bottom: 1px solid #1a1a1a;
+    gap: 10px;
+  }
+  .brand, .controls, .tool-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand h1 {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    color: #ffffff;
+    margin-right: 4px;
+  }
+  .status-pill {
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background-color: #0f172a;
+    border: 1px solid #1e293b;
+    color: #38bdf8;
+    font-weight: 600;
+  }
+  .status-pill.live {
+    background-color: rgba(16, 185, 129, 0.14);
+    border-color: #10b981;
+    color: #34d399;
+  }
+  .status-pill.sim {
+    background-color: rgba(234, 179, 8, 0.14);
+    border-color: #eab308;
+    color: #facc15;
+  }
+  .status-pill.error {
+    background-color: rgba(244, 63, 94, 0.14);
+    border-color: #f43f5e;
+    color: #fb7185;
+  }
+  .save-badge {
+    font-size: 11px;
+    color: #737373;
+    padding-left: 4px;
+  }
+  select, button, input {
+    background-color: #0d0d0d;
+    color: #f1f5f9;
+    border: 1px solid #262626;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  input[type="text"] {
+    cursor: text;
+    width: 170px;
+  }
+  input[type="color"] {
+    padding: 2px;
+    width: 28px;
+    height: 28px;
+  }
+  select:hover, button:hover {
+    border-color: #404040;
+    background-color: #171717;
+  }
+  button.active-tool {
+    border-color: #38bdf8;
+    background-color: rgba(56, 189, 248, 0.18);
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .toggle-btn {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 500;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .toggle-btn.active-asia {
+    border-color: #3b82f6;
+    background-color: rgba(59, 130, 246, 0.15);
+  }
+  .toggle-btn.active-london {
+    border-color: #eab308;
+    background-color: rgba(234, 179, 8, 0.15);
+  }
+  .toggle-btn.active-ny {
+    border-color: #ef4444;
+    background-color: rgba(239, 68, 68, 0.15);
+  }
+  .toggle-btn.inactive {
+    opacity: 0.45;
+  }
+  .sub-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 16px;
+    background-color: #030303;
+    border-bottom: 1px solid #141414;
+    font-size: 12px;
+    gap: 10px;
+  }
+  .ohlc-readout {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: #94a3b8;
+  }
+  .ohlc-readout span b {
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .chart-container {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    background-color: #000000;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.82);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+  .modal-backdrop.open {
+    display: flex;
+  }
+  .modal-card {
+    background: #0a0a0a;
+    border: 1px solid #262626;
+    border-radius: 10px;
+    padding: 20px;
+    width: 92%;
+    max-width: 440px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .modal-card h2 {
+    font-size: 16px;
+    color: #ffffff;
+  }
+  .modal-card p {
+    font-size: 12px;
+    color: #a3a3a3;
+    line-height: 1.5;
+  }
+  .modal-card input[type="text"] {
+    width: 100%;
+    padding: 8px 10px;
+  }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>LIVE SESSION CHART</h1>
+    <span id="feedStatus" class="status-pill">Connecting...</span>
+    <select id="pairSelect" title="Select Market Pair">
+      <optgroup label="Live Crypto (Multi-Exchange Auto-Fallback)">
+        <option value="CRYPTO:BTC" selected>BTC/USD (Live)</option>
+        <option value="CRYPTO:ETH">ETH/USD (Live)</option>
+        <option value="CRYPTO:SOL">SOL/USD (Live)</option>
+        <option value="CRYPTO:XRP">XRP/USD (Live)</option>
+      </optgroup>
+      <optgroup label="Live Forex & Gold (Twelve Data Key)">
+        <option value="TD:EUR/USD">EUR/USD</option>
+        <option value="TD:GBP/USD">GBP/USD</option>
+        <option value="TD:XAU/USD">XAU/USD (Gold)</option>
+        <option value="TD:USD/JPY">USD/JPY</option>
+      </optgroup>
+    </select>
+    <select id="tfSelect" title="Timeframe">
+      <option value="15m">15m</option>
+      <option value="1h" selected>1H</option>
+      <option value="4h">4H</option>
+    </select>
+    <select id="tzSelect" title="Timezone">
+      <option value="WAT" selected>WAT (UTC+1 / Lagos)</option>
+      <option value="UTC">UTC (GMT+0)</option>
+    </select>
+  </div>
+
+  <div class="controls">
+    <div class="tool-group">
+      <button id="btnAsia" class="toggle-btn active-asia"><span class="dot" style="background:#3b82f6;"></span> Asian</button>
+      <button id="btnLondon" class="toggle-btn active-london"><span class="dot" style="background:#eab308;"></span> London</button>
+      <button id="btnNY" class="toggle-btn active-ny"><span class="dot" style="background:#ef4444;"></span> NY</button>
+    </div>
+    <button id="btnApiKey" title="Set Twelve Data API Key for Forex/Gold">Forex API Key</button>
+    <button id="btnRefresh" title="Refresh Live Data">Refresh</button>
+    <button id="btnFullscreen" title="Full Screen">Full Screen</button>
+  </div>
+</header>
+
+<div class="sub-toolbar">
+  <div class="tool-group">
+    <button id="toolCursor" class="active-tool" title="Crosshair Inspector">Crosshair</button>
+    <button id="toolPoint" title="Click on chart to mark a price/time point">Mark Point</button>
+    <button id="toolLine" title="Click and drag to draw a straight trendline">Trend Line</button>
+    <button id="toolHLine" title="Click to place a horizontal support/resistance level">Horizontal Line</button>
+    <button id="toolPen" title="Click and drag to draw freehand">Freehand Pen</button>
+    <input type="color" id="penColor" value="#38bdf8" title="Drawing Color">
+    <button id="toolUndo" title="Undo last drawing">Undo</button>
+    <button id="toolClear" title="Clear all drawings for this pair & timeframe">Clear All</button>
+    <span class="save-badge" id="saveBadge">Auto-saved</span>
+  </div>
+
+  <div class="ohlc-readout">
+    <span>Time: <b id="valTime">--</b></span>
+    <span>O: <b id="valO">--</b></span>
+    <span>H: <b id="valH">--</b></span>
+    <span>L: <b id="valL">--</b></span>
+    <span>C: <b id="valC">--</b></span>
+    <span>Session: <b id="valSess">--</b></span>
+  </div>
+</div>
+
+<div class="chart-container" id="chartContainer">
+  <canvas id="marketCanvas"></canvas>
+</div>
+
+<!-- API Key Modal -->
+<div class="modal-backdrop" id="apiModal">
+  <div class="modal-card">
+    <h2>Connect Forex & Gold Live Feed</h2>
+    <p>Crypto pairs automatically try <b>Coinbase, Kraken, CryptoCompare, and Binance</b> so they work even if one domain is restricted on your network. To stream live <b>EUR/USD, GBP/USD, or XAU/USD (Gold)</b>, enter your free API key from <b>twelvedata.com</b> below.</p>
+    <input type="text" id="apiKeyInput" placeholder="Enter your Twelve Data API key...">
+    <div class="modal-actions">
+      <button id="btnCloseModal">Cancel</button>
+      <button id="btnSaveKey" style="border-color:#10b981; color:#34d399;">Save & Load Live</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const canvas = document.getElementById('marketCanvas');
+  const ctx = canvas.getContext('2d');
+  const container = document.getElementById('chartContainer');
+  const statusEl = document.getElementById('feedStatus');
+  const saveBadge = document.getElementById('saveBadge');
+
+  const STORAGE_PREFIX = 'session_chart_drawings_v3_';
+  const PREFS_KEY = 'session_chart_prefs_v3';
+
+  function loadPrefs() {
+    try {
+      return JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  const savedPrefs = loadPrefs();
+  let defaultPair = savedPrefs.pair || 'CRYPTO:BTC';
+  if (defaultPair.startsWith('BINANCE:')) {
+    defaultPair = 'CRYPTO:' + defaultPair.split(':')[1].replace('USDT', '');
+  }
+
+  const state = {
+    pair: defaultPair,
+    tf: savedPrefs.tf || '1h',
+    tz: savedPrefs.tz || 'WAT',
+    showAsia: savedPrefs.showAsia !== undefined ? savedPrefs.showAsia : true,
+    showLondon: savedPrefs.showLondon !== undefined ? savedPrefs.showLondon : true,
+    showNY: savedPrefs.showNY !== undefined ? savedPrefs.showNY : true,
+    candles: [],
+    hoverIndex: -1,
+    mouseX: -1,
+    mouseY: -1,
+    tool: 'cursor',
+    color: savedPrefs.color || '#38bdf8',
+    drawings: [],
+    activeStroke: null,
+    isDrawing: false,
+    apiKey: localStorage.getItem('td_api_key') || '',
+    pollTimer: null
+  };
+
+  document.getElementById('pairSelect').value = state.pair;
+  document.getElementById('tfSelect').value = state.tf;
+  document.getElementById('tzSelect').value = state.tz;
+  document.getElementById('penColor').value = state.color;
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({
+        pair: state.pair,
+        tf: state.tf,
+        tz: state.tz,
+        showAsia: state.showAsia,
+        showLondon: state.showLondon,
+        showNY: state.showNY,
+        color: state.color
+      }));
+    } catch (e) {}
+  }
+
+  function getDrawingStorageKey() {
+    return `${STORAGE_PREFIX}${state.pair}_${state.tf}`;
+  }
+
+  function saveDrawings() {
+    try {
+      localStorage.setItem(getDrawingStorageKey(), JSON.stringify(state.drawings));
+      const count = state.drawings.length;
+      saveBadge.textContent = count > 0 ? `Saved (${count})` : 'Auto-saved';
+      saveBadge.style.color = '#34d399';
+      setTimeout(() => { saveBadge.style.color = '#737373'; }, 900);
+    } catch (e) {
+      saveBadge.textContent = 'Save failed';
+      saveBadge.style.color = '#fb7185';
+    }
+  }
+
+  function loadDrawings() {
+    try {
+      const raw = localStorage.getItem(getDrawingStorageKey());
+      state.drawings = raw ? JSON.parse(raw) : [];
+      const count = state.drawings.length;
+      saveBadge.textContent = count > 0 ? `Saved (${count})` : 'Auto-saved';
+    } catch {
+      state.drawings = [];
+      saveBadge.textContent = 'Auto-saved';
+    }
+  }
+
+  function getDecimals(pair) {
+    if (pair.includes('JPY')) return 3;
+    if (pair.includes('EUR/USD') || pair.includes('GBP/USD') || pair.includes('XRP')) return 4;
+    return 2;
+  }
+
+  function getSessionsForHour(hourUTC) {
+    const inAsia = (hourUTC >= 23 || hourUTC < 8);
+    const inLondon = (hourUTC >= 7 && hourUTC < 16);
+    const inNY = (hourUTC >= 12 && hourUTC < 21);
+    return { inAsia, inLondon, inNY };
+  }
+
+  function formatTimestamp(ms) {
+    const offsetMs = (state.tz === 'WAT' ? 1 : 0) * 3600 * 1000;
+    const d = new Date(ms + offsetMs);
+    const mon = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    const hr = String(d.getUTCHours()).padStart(2, '0');
+    const min = String(d.getUTCMinutes()).padStart(2, '0');
+    return `${mon}/${day} ${hr}:${min}`;
+  }
+
+  function formatHourOnly(ms) {
+    const offsetMs = (state.tz === 'WAT' ? 1 : 0) * 3600 * 1000;
+    const d = new Date(ms + offsetMs);
+    const hr = String(d.getUTCHours()).padStart(2, '0');
+    const min = String(d.getUTCMinutes()).padStart(2, '0');
+    return `${hr}:${min}`;
+  }
+
+  function updateReadout(candle) {
+    if (!candle) return;
+    const dec = getDecimals(state.pair);
+    document.getElementById('valTime').textContent = `${formatTimestamp(candle.time)} ${state.tz}`;
+    document.getElementById('valO').textContent = candle.open.toFixed(dec);
+    document.getElementById('valH').textContent = candle.high.toFixed(dec);
+    document.getElementById('valL').textContent = candle.low.toFixed(dec);
+    document.getElementById('valC').textContent = candle.close.toFixed(dec);
+
+    const activeNames = [];
+    if (candle.sess.inAsia) activeNames.push('Asian');
+    if (candle.sess.inLondon) activeNames.push('London');
+    if (candle.sess.inNY) activeNames.push('New York');
+    document.getElementById('valSess').textContent = activeNames.length ? activeNames.join(' + ') : 'Off-Hours';
+  }
+
+  // Multi-source Live Crypto Fetchers (Auto-failover if one domain is blocked/unreachable)
+  async function fetchFromCoinbase(coin, tf) {
+    const granMap = { '15m': 900, '1h': 3600, '4h': 14400 };
+    const gran = granMap[tf] || 3600;
+    const url = `https://api.exchange.coinbase.com/products/${coin}-USD/candles?granularity=${gran}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Coinbase failed');
+    const raw = await res.json();
+    if (!Array.isArray(raw) || raw.length === 0) throw new Error('Coinbase empty');
+    // Coinbase returns [time_sec, low, high, open, close, volume] newest first
+    const slice = raw.slice(0, 100).reverse();
+    return {
+      source: 'Coinbase',
+      candles: slice.map((k, idx) => {
+        const openTime = Number(k[0]) * 1000;
+        const hourUTC = new Date(openTime).getUTCHours();
+        return {
+          index: idx,
+          time: openTime,
+          hourUTC,
+          open: parseFloat(k[3]),
+          high: parseFloat(k[2]),
+          low: parseFloat(k[1]),
+          close: parseFloat(k[4]),
+          sess: getSessionsForHour(hourUTC)
+        };
+      })
+    };
+  }
+
+  async function fetchFromKraken(coin, tf) {
+    const krakenPairMap = { BTC: 'XBTUSD', ETH: 'ETHUSD', SOL: 'SOLUSD', XRP: 'XRPUSD' };
+    const intervalMap = { '15m': 15, '1h': 60, '4h': 240 };
+    const kPair = krakenPairMap[coin] || `${coin}USD`;
+    const kInt = intervalMap[tf] || 60;
+    const url = `https://api.kraken.com/0/public/OHLC?pair=${kPair}&interval=${kInt}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Kraken failed');
+    const data = await res.json();
+    if (data.error && data.error.length) throw new Error(data.error[0]);
+    const resultKey = Object.keys(data.result).find(k => k !== 'last');
+    const rows = data.result[resultKey].slice(-100);
+    return {
+      source: 'Kraken',
+      candles: rows.map((k, idx) => {
+        const openTime = Number(k[0]) * 1000;
+        const hourUTC = new Date(openTime).getUTCHours();
+        return {
+          index: idx,
+          time: openTime,
+          hourUTC,
+          open: parseFloat(k[1]),
+          high: parseFloat(k[2]),
+          low: parseFloat(k[3]),
+          close: parseFloat(k[4]),
+          sess: getSessionsForHour(hourUTC)
+        };
+      })
+    };
+  }
+
+  async function fetchFromCryptoCompare(coin, tf) {
+    const endpoint = tf === '15m' ? 'histominute?aggregate=15' : (tf === '4h' ? 'histohour?aggregate=4' : 'histohour?aggregate=1');
+    const url = `https://min-api.cryptocompare.com/data/v2/${endpoint}&fsym=${coin}&tsym=USD&limit=100`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('CryptoCompare failed');
+    const data = await res.json();
+    if (!data.Data || !Array.isArray(data.Data.Data)) throw new Error('CryptoCompare empty');
+    return {
+      source: 'CryptoCompare',
+      candles: data.Data.Data.map((k, idx) => {
+        const openTime = Number(k.time) * 1000;
+        const hourUTC = new Date(openTime).getUTCHours();
+        return {
+          index: idx,
+          time: openTime,
+          hourUTC,
+          open: parseFloat(k.open),
+          high: parseFloat(k.high),
+          low: parseFloat(k.low),
+          close: parseFloat(k.close),
+          sess: getSessionsForHour(hourUTC)
+        };
+      })
+    };
+  }
+
+  async function fetchFromBinance(coin, tf) {
+    const url = `https://api.binance.com/api/v3/klines?symbol=${coin}USDT&interval=${tf}&limit=100`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Binance failed');
+    const raw = await res.json();
+    return {
+      source: 'Binance',
+      candles: raw.map((k, idx) => {
+        const openTime = Number(k[0]);
+        const hourUTC = new Date(openTime).getUTCHours();
+        return {
+          index: idx,
+          time: openTime,
+          hourUTC,
+          open: parseFloat(k[1]),
+          high: parseFloat(k[2]),
+          low: parseFloat(k[3]),
+          close: parseFloat(k[4]),
+          sess: getSessionsForHour(hourUTC)
+        };
+      })
+    };
+  }
+
+  // Offline / Network-Restricted Fallback Generator so chart is never blank
+  function generateFallbackCandles() {
+    const basePrices = {
+      'CRYPTO:BTC': 96500,
+      'CRYPTO:ETH': 3380,
+      'CRYPTO:SOL': 192,
+      'CRYPTO:XRP': 2.28,
+      'TD:EUR/USD': 1.0425,
+      'TD:GBP/USD': 1.2560,
+      'TD:XAU/USD': 2635.00,
+      'TD:USD/JPY': 156.40
+    };
+    const startP = basePrices[state.pair] || 100;
+    const stepMs = state.tf === '15m' ? 900000 : (state.tf === '4h' ? 14400000 : 3600000);
+    const nowAligned = Math.floor(Date.now() / stepMs) * stepMs;
+    const candles = [];
+    let p = startP;
+
+    for (let i = 0; i < 100; i++) {
+      const t = nowAligned - (99 - i) * stepMs;
+      const hourUTC = new Date(t).getUTCHours();
+      const sess = getSessionsForHour(hourUTC);
+      const mult = (sess.inLondon && sess.inNY) ? 1.8 : ((sess.inLondon || sess.inNY) ? 1.3 : 0.7);
+      const vol = startP * 0.0022 * mult;
+      const open = p;
+      const close = open + (Math.random() - 0.49) * vol * 2;
+      const high = Math.max(open, close) + Math.random() * vol;
+      const low = Math.min(open, close) - Math.random() * vol;
+      candles.push({ index: i, time: t, hourUTC, open, high, low, close, sess });
+      p = close;
+    }
+    return candles;
+  }
+
+  async function fetchLiveData() {
+    statusEl.className = 'status-pill';
+    statusEl.textContent = 'Connecting...';
+
+    try {
+      if (state.pair.startsWith('CRYPTO:')) {
+        const coin = state.pair.split(':')[1];
+        const providers = [
+          () => fetchFromCoinbase(coin, state.tf),
+          () => fetchFromKraken(coin, state.tf),
+          () => fetchFromCryptoCompare(coin, state.tf),
+          () => fetchFromBinance(coin, state.tf)
+        ];
+
+        let result = null;
+        for (const tryProvider of providers) {
+          try {
+            result = await tryProvider();
+            if (result && result.candles.length) break;
+          } catch (e) {
+            // Silently try next exchange endpoint
+          }
+        }
+
+        if (result && result.candles.length) {
+          state.candles = result.candles;
+          statusEl.className = 'status-pill live';
+          statusEl.textContent = `LIVE • ${result.source}`;
+        } else {
+          // Offline / blocked DNS fallback
+          state.candles = generateFallbackCandles();
+          statusEl.className = 'status-pill sim';
+          statusEl.textContent = 'Offline Mode (Check Internet)';
+        }
+      } else if (state.pair.startsWith('TD:')) {
+        const symbol = state.pair.split(':')[1];
+        if (!state.apiKey) {
+          if (!state.candles.length) state.candles = generateFallbackCandles();
+          statusEl.className = 'status-pill error';
+          statusEl.textContent = 'Forex API Key Needed';
+          document.getElementById('apiModal').classList.add('open');
+          draw();
+          return;
+        }
+        const tdInterval = state.tf === '15m' ? '15min' : (state.tf === '4h' ? '4h' : '1h');
+        const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(symbol)}&interval=${tdInterval}&outputsize=100&timezone=UTC&apikey=${encodeURIComponent(state.apiKey)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data.status === 'error' || !data.values) {
+          throw new Error(data.message || 'Twelve Data error');
+        }
+
+        const reversed = data.values.slice().reverse();
+        state.candles = reversed.map((v, idx) => {
+          const openTime = Date.parse(v.datetime.replace(' ', 'T') + 'Z');
+          const hourUTC = new Date(openTime).getUTCHours();
+          return {
+            index: idx,
+            time: openTime,
+            hourUTC,
+            open: parseFloat(v.open),
+            high: parseFloat(v.high),
+            low: parseFloat(v.low),
+            close: parseFloat(v.close),
+            sess: getSessionsForHour(hourUTC)
+          };
+        });
+
+        statusEl.className = 'status-pill live';
+        statusEl.textContent = 'LIVE • Twelve Data';
+      }
+
+      if (state.candles.length) {
+        if (state.hoverIndex < 0 || state.hoverIndex >= state.candles.length) {
+          state.hoverIndex = state.candles.length - 1;
+        }
+        updateReadout(state.candles[state.hoverIndex]);
+        draw();
+      }
+    } catch (err) {
+      if (!state.candles.length) state.candles = generateFallbackCandles();
+      statusEl.className = 'status-pill sim';
+      statusEl.textContent = 'Offline / API Fallback';
+      draw();
+    }
+  }
+
+  function startAutoRefresh() {
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    const ms = state.pair.startsWith('CRYPTO:') ? 8000 : 30000;
+    state.pollTimer = setInterval(fetchLiveData, ms);
+  }
+
+  function getChartMetrics() {
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+    const padLeft = 16;
+    const padRight = 82;
+    const padTop = 26;
+    const padBottom = 32;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+
+    let minP = Infinity;
+    let maxP = -Infinity;
+    for (const c of state.candles) {
+      if (c.low < minP) minP = c.low;
+      if (c.high > maxP) maxP = c.high;
+    }
+    if (!isFinite(minP) || !isFinite(maxP)) {
+      minP = 0;
+      maxP = 1;
+    }
+    const pPad = (maxP - minP) * 0.08 || 1;
+    minP -= pPad;
+    maxP += pPad;
+
+    const n = state.candles.length;
+    const barStep = n ? plotW / n : 10;
+    const firstTime = n ? state.candles[0].time : 0;
+    const barDuration = n > 1 ? (state.candles[1].time - state.candles[0].time) : 3600000;
+
+    return {
+      width, height, padLeft, padRight, padTop, padBottom,
+      plotW, plotH, minP, maxP, barStep,
+      priceToY: (p) => padTop + ((maxP - p) / (maxP - minP)) * plotH,
+      yToPrice: (y) => maxP - ((y - padTop) / plotH) * (maxP - minP),
+      indexToX: (idx) => padLeft + idx * barStep + barStep / 2,
+      xToIndex: (x) => (x - padLeft - barStep / 2) / barStep,
+      timeToX: (t) => {
+        if (!n) return padLeft;
+        const floatIdx = (t - firstTime) / barDuration;
+        return padLeft + floatIdx * barStep + barStep / 2;
+      },
+      xToTime: (x) => {
+        if (!n) return Date.now();
+        const floatIdx = (x - padLeft - barStep / 2) / barStep;
+        return firstTime + floatIdx * barDuration;
+      }
+    };
+  }
+
+  function resolveAnchorX(pt, m) {
+    if (pt.time !== undefined) return m.timeToX(pt.time);
+    return m.indexToX(pt.index || 0);
+  }
+
+  function draw() {
+    const m = getChartMetrics();
+    if (!m.width || !m.height) return;
+
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, m.width, m.height);
+
+    if (!state.candles.length) return;
+
+    const dec = getDecimals(state.pair);
+    const candleW = Math.max(2, m.barStep * 0.64);
+
+    // Grid lines
+    const gridRows = 6;
+    ctx.strokeStyle = '#141414';
+    ctx.lineWidth = 1;
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = '#737373';
+    ctx.textAlign = 'left';
+
+    for (let r = 0; r <= gridRows; r++) {
+      const ratio = r / gridRows;
+      const y = m.padTop + ratio * m.plotH;
+      const pVal = m.maxP - ratio * (m.maxP - m.minP);
+
+      ctx.beginPath();
+      ctx.moveTo(m.padLeft, y);
+      ctx.lineTo(m.padLeft + m.plotW, y);
+      ctx.stroke();
+
+      ctx.fillText(pVal.toFixed(dec), m.padLeft + m.plotW + 8, y + 4);
+    }
+
+    // Session background bands
+    for (let i = 0; i < state.candles.length; i++) {
+      const c = state.candles[i];
+      const x = m.padLeft + i * m.barStep;
+
+      if (state.showAsia && c.sess.inAsia) {
+        ctx.fillStyle = 'rgba(59, 130, 246, 0.12)';
+        ctx.fillRect(x, m.padTop, m.barStep, m.plotH);
+      }
+      if (state.showLondon && c.sess.inLondon) {
+        ctx.fillStyle = 'rgba(234, 179, 8, 0.12)';
+        ctx.fillRect(x, m.padTop, m.barStep, m.plotH);
+      }
+      if (state.showNY && c.sess.inNY) {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+        ctx.fillRect(x, m.padTop, m.barStep, m.plotH);
+      }
+
+      if (i % 8 === 0) {
+        ctx.strokeStyle = '#141414';
+        ctx.beginPath();
+        ctx.moveTo(x, m.padTop);
+        ctx.lineTo(x, m.padTop + m.plotH);
+        ctx.stroke();
+
+        ctx.fillStyle = '#737373';
+        ctx.textAlign = 'center';
+        ctx.fillText(formatHourOnly(c.time), x + m.barStep / 2, m.padTop + m.plotH + 18);
+      }
+    }
+
+    // Session labels
+    ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'left';
+    for (let i = 0; i < state.candles.length; i++) {
+      const c = state.candles[i];
+      const prev = i > 0 ? state.candles[i - 1] : null;
+      const x = m.padLeft + i * m.barStep + 2;
+
+      if (state.showAsia && c.sess.inAsia && (!prev || !prev.sess.inAsia)) {
+        ctx.fillStyle = '#60a5fa';
+        ctx.fillText('ASIA', x, m.padTop + 13);
+      }
+      if (state.showLondon && c.sess.inLondon && (!prev || !prev.sess.inLondon)) {
+        ctx.fillStyle = '#facc15';
+        ctx.fillText('LONDON', x, m.padTop + 25);
+      }
+      if (state.showNY && c.sess.inNY && (!prev || !prev.sess.inNY)) {
+        ctx.fillStyle = '#f87171';
+        ctx.fillText('NY', x, m.padTop + 37);
+      }
+    }
+
+    // Candlesticks
+    for (let i = 0; i < state.candles.length; i++) {
+      const c = state.candles[i];
+      const centerX = m.indexToX(i);
+      const isBull = c.close >= c.open;
+      const color = isBull ? '#10b981' : '#f43f5e';
+
+      const yHigh = m.priceToY(c.high);
+      const yLow = m.priceToY(c.low);
+      const yOpen = m.priceToY(c.open);
+      const yClose = m.priceToY(c.close);
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(centerX, yHigh);
+      ctx.lineTo(centerX, yLow);
+      ctx.stroke();
+
+      const bodyTop = Math.min(yOpen, yClose);
+      const bodyH = Math.max(1.5, Math.abs(yClose - yOpen));
+      ctx.fillStyle = color;
+      ctx.fillRect(centerX - candleW / 2, bodyTop, candleW, bodyH);
+    }
+
+    // Live price line
+    const lastCandle = state.candles[state.candles.length - 1];
+    if (lastCandle) {
+      const liveY = m.priceToY(lastCandle.close);
+      const liveColor = lastCandle.close >= lastCandle.open ? '#10b981' : '#f43f5e';
+      ctx.strokeStyle = liveColor;
+      ctx.setLineDash([2, 3]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(m.padLeft, liveY);
+      ctx.lineTo(m.padLeft + m.plotW, liveY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = liveColor;
+      ctx.fillRect(m.padLeft + m.plotW + 2, liveY - 9, m.padRight - 4, 18);
+      ctx.fillStyle = '#000000';
+      ctx.font = 'bold 11px ui-monospace, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(lastCandle.close.toFixed(dec), m.padLeft + m.plotW + 6, liveY + 4);
+    }
+
+    // Saved User Drawings
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(m.padLeft, m.padTop, m.plotW, m.plotH);
+    ctx.clip();
+
+    const allDrawings = state.activeStroke ? [...state.drawings, state.activeStroke] : state.drawings;
+    for (const d of allDrawings) {
+      ctx.strokeStyle = d.color;
+      ctx.fillStyle = d.color;
+      ctx.lineWidth = 2;
+
+      if (d.type === 'point') {
+        const px = resolveAnchorX(d, m);
+        const py = m.priceToY(d.price);
+
+        ctx.beginPath();
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.fillText(d.price.toFixed(dec), px + 9, py + 4);
+      } else if (d.type === 'line') {
+        const x1 = resolveAnchorX(d.start, m);
+        const y1 = m.priceToY(d.start.price);
+        const x2 = resolveAnchorX(d.end, m);
+        const y2 = m.priceToY(d.end.price);
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
+        ctx.arc(x2, y2, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (d.type === 'hline') {
+        const hy = m.priceToY(d.price);
+        ctx.beginPath();
+        ctx.moveTo(m.padLeft, hy);
+        ctx.lineTo(m.padLeft + m.plotW, hy);
+        ctx.stroke();
+
+        ctx.fillRect(m.padLeft + 6, hy - 15, 76, 14);
+        ctx.fillStyle = '#000000';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText(d.price.toFixed(dec), m.padLeft + 10, hy - 5);
+      } else if (d.type === 'pen' && d.points.length > 0) {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        for (let j = 0; j < d.points.length; j++) {
+          const px = resolveAnchorX(d.points[j], m);
+          const py = m.priceToY(d.points[j].price);
+          if (j === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // Crosshair
+    if (state.hoverIndex >= 0 && state.hoverIndex < state.candles.length && state.mouseY >= m.padTop && state.mouseY <= m.padTop + m.plotH) {
+      const cx = m.indexToX(state.hoverIndex);
+      const cy = state.mouseY;
+      const hoverPrice = m.yToPrice(cy);
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+
+      ctx.beginPath();
+      ctx.moveTo(cx, m.padTop);
+      ctx.lineTo(cx, m.padTop + m.plotH);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(m.padLeft, cy);
+      ctx.lineTo(m.padLeft + m.plotW, cy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#262626';
+      ctx.fillRect(m.padLeft + m.plotW + 2, cy - 9, m.padRight - 4, 18);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '11px ui-monospace, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(hoverPrice.toFixed(dec), m.padLeft + m.plotW + 6, cy + 4);
+    }
+  }
+
+  // Mouse Events
+  canvas.addEventListener('mousedown', (e) => {
+    if (!state.candles.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const m = getChartMetrics();
+
+    if (x < m.padLeft || x > m.padLeft + m.plotW || y < m.padTop || y > m.padTop + m.plotH) return;
+
+    const pt = { time: m.xToTime(x), price: m.yToPrice(y) };
+
+    if (state.tool === 'point') {
+      state.drawings.push({ type: 'point', color: state.color, time: pt.time, price: pt.price });
+      saveDrawings();
+      draw();
+    } else if (state.tool === 'hline') {
+      state.drawings.push({ type: 'hline', color: state.color, price: pt.price });
+      saveDrawings();
+      draw();
+    } else if (state.tool === 'line') {
+      state.isDrawing = true;
+      state.activeStroke = { type: 'line', color: state.color, start: pt, end: pt };
+      draw();
+    } else if (state.tool === 'pen') {
+      state.isDrawing = true;
+      state.activeStroke = { type: 'pen', color: state.color, points: [pt] };
+      draw();
+    }
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    if (!state.candles.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const m = getChartMetrics();
+
+    state.mouseX = x;
+    state.mouseY = y;
+
+    const idx = Math.floor((x - m.padLeft) / m.barStep);
+    if (idx >= 0 && idx < state.candles.length) {
+      state.hoverIndex = idx;
+      updateReadout(state.candles[idx]);
+    }
+
+    if (state.isDrawing && state.activeStroke) {
+      const pt = { time: m.xToTime(x), price: m.yToPrice(y) };
+      if (state.activeStroke.type === 'line') {
+        state.activeStroke.end = pt;
+      } else if (state.activeStroke.type === 'pen') {
+        state.activeStroke.points.push(pt);
+      }
+    }
+
+    draw();
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (state.isDrawing && state.activeStroke) {
+      state.drawings.push(state.activeStroke);
+      state.activeStroke = null;
+      state.isDrawing = false;
+      saveDrawings();
+      draw();
+    }
+  });
+
+  const toolButtons = {
+    cursor: document.getElementById('toolCursor'),
+    point: document.getElementById('toolPoint'),
+    line: document.getElementById('toolLine'),
+    hline: document.getElementById('toolHLine'),
+    pen: document.getElementById('toolPen')
+  };
+
+  function setTool(toolName) {
+    state.tool = toolName;
+    Object.keys(toolButtons).forEach(k => {
+      toolButtons[k].classList.toggle('active-tool', k === toolName);
+    });
+    canvas.style.cursor = toolName === 'cursor' ? 'crosshair' : 'cell';
+  }
+
+  Object.keys(toolButtons).forEach(k => {
+    toolButtons[k].addEventListener('click', () => setTool(k));
+  });
+
+  document.getElementById('penColor').addEventListener('input', (e) => {
+    state.color = e.target.value;
+    savePrefs();
+  });
+
+  document.getElementById('toolUndo').addEventListener('click', () => {
+    if (state.drawings.length > 0) {
+      state.drawings.pop();
+      saveDrawings();
+      draw();
+    }
+  });
+
+  document.getElementById('toolClear').addEventListener('click', () => {
+    state.drawings = [];
+    saveDrawings();
+    draw();
+  });
+
+  document.getElementById('pairSelect').addEventListener('change', (e) => {
+    state.pair = e.target.value;
+    savePrefs();
+    loadDrawings();
+    fetchLiveData();
+    startAutoRefresh();
+  });
+
+  document.getElementById('tfSelect').addEventListener('change', (e) => {
+    state.tf = e.target.value;
+    savePrefs();
+    loadDrawings();
+    fetchLiveData();
+  });
+
+  document.getElementById('tzSelect').addEventListener('change', (e) => {
+    state.tz = e.target.value;
+    savePrefs();
+    if (state.hoverIndex >= 0 && state.candles[state.hoverIndex]) {
+      updateReadout(state.candles[state.hoverIndex]);
+    }
+    draw();
+  });
+
+  function setupToggle(btnId, stateKey, activeClass) {
+    const btn = document.getElementById(btnId);
+    btn.classList.toggle(activeClass, state[stateKey]);
+    btn.classList.toggle('inactive', !state[stateKey]);
+    btn.addEventListener('click', () => {
+      state[stateKey] = !state[stateKey];
+      btn.classList.toggle(activeClass, state[stateKey]);
+      btn.classList.toggle('inactive', !state[stateKey]);
+      savePrefs();
+      draw();
+    });
+  }
+
+  setupToggle('btnAsia', 'showAsia', 'active-asia');
+  setupToggle('btnLondon', 'showLondon', 'active-london');
+  setupToggle('btnNY', 'showNY', 'active-ny');
+
+  document.getElementById('btnRefresh').addEventListener('click', fetchLiveData);
+
+  document.getElementById('btnFullscreen').addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  });
+
+  const modal = document.getElementById('apiModal');
+  const keyInput = document.getElementById('apiKeyInput');
+  document.getElementById('btnApiKey').addEventListener('click', () => {
+    keyInput.value = state.apiKey;
+    modal.classList.add('open');
+  });
+  document.getElementById('btnCloseModal').addEventListener('click', () => {
+    modal.classList.remove('open');
+  });
+  document.getElementById('btnSaveKey').addEventListener('click', () => {
+    state.apiKey = keyInput.value.trim();
+    localStorage.setItem('td_api_key', state.apiKey);
+    modal.classList.remove('open');
+    if (state.pair.startsWith('TD:')) fetchLiveData();
+  });
+
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = container.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  window.addEventListener('resize', resizeCanvas);
+
+  loadDrawings();
+  resizeCanvas();
+  fetchLiveData();
+  startAutoRefresh();
+</script>
+</body>
+</html>
