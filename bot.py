@@ -141,6 +141,10 @@ def place_trade(api, signal, data, daily_loss, point=1.0):
 
     save_traded_day(str(now().date()))      # saved first, so a crash cannot buy twice
     receipt = api.buy(quote["id"], stake)
+    try:        # queued straight away, so nothing below can lose the screenshots
+        screenshot.remember(receipt["contract_id"], signal, SYMBOL, level)
+    except Exception as e:
+        log.warning("Bought, but could not queue screenshots: %s", e)
     result = {"status": "executed", "contract_id": receipt["contract_id"],
               "signal": signal.upper(), "stake": stake, "multiplier": multiplier,
               "stop_loss": order["stop_loss"], "take_profit": order["take_profit"],
@@ -150,7 +154,7 @@ def place_trade(api, signal, data, daily_loss, point=1.0):
         contract = api.open_contract(receipt["contract_id"])
         result["actual_commission"] = contract.get("commission")
         result["deriv_stop_price"] = contract["limit_order"]["stop_loss"].get("value")
-    except (DerivError, KeyError) as e:
+    except Exception as e:
         log.warning("Bought, but could not read the contract back: %s", e)
     return result
 
@@ -190,9 +194,6 @@ def step(api, done_day):
     log.info("%s confirmed at point %.2f", signal.upper(), st.determine_swing_point(data))
     result = place_trade(api, signal, data, loss)
     log.info("Result: %s", result)
-    if result["status"] == "executed":
-        screenshot.remember(result["contract_id"], signal, SYMBOL,
-                            st.determine_swing_point(data))
     return today
 
 

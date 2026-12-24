@@ -1,7 +1,8 @@
 """
 Screenshots of the bot's trades, drawn on live_trading_session.html.
 
-    python screenshot.py --test     sample picture from real prices (NO trade)
+    python screenshot.py --test        sample picture from real prices (NO trade)
+    python screenshot.py --trade ID    pictures of a trade already placed (NO trade)
 
 The chart page is given the bot's own Deriv candles, so prices match the trade.
 """
@@ -16,10 +17,10 @@ from datetime import datetime, timezone
 import settings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = "/home/tegabytes/Documents/projects/trading-bot/trade_screenshots"
 CHART = os.path.join(HERE, "live_trading_session.html")
 IMAGES = os.path.join(HERE, "trade_indicator_img")
 # folder from config.ini; a relative or empty value is inside the bot folder
-OUT = os.path.join(HERE, os.path.expanduser(settings.load()["folder"] or "trade_screenshots"))
 TRADES_FILE = os.path.join(HERE, "open_trades.json")
 MARKERS = {("buy", "open"): "buy.png", ("buy", "close"): "buy2.png",
            ("sell", "open"): "sell.png", ("sell", "close"): "sell2.png"}
@@ -152,23 +153,51 @@ def remember(contract_id, signal, symbol, swing_point):
     save_trades(load_trades() + [{"contract_id": contract_id, "signal": signal.lower(),
                                   "symbol": symbol, "swing": swing_point,
                                   "open_shot": False, "failures": 0}])
+    log.info("Screenshots queued for contract %s.", contract_id)
+
+
+def first_of(contract, *names):
+    """The first of these fields that Deriv filled in (names differ between API versions)."""
+    for name in names:
+        if contract.get(name) not in (None, ""):
+            return contract[name]
+    return None
+
+
+def entry_of(contract):
+    """(time, price) of the entry, or None if Deriv has not reported it."""
+    when = first_of(contract, "entry_spot_time", "entry_tick_time", "date_start", "purchase_time")
+    price = first_of(contract, "entry_spot", "entry_tick")
+    return None if when is None or price is None else (int(when), float(price))
+
+
+def exit_of(contract):
+    when = first_of(contract, "exit_spot_time", "exit_tick_time", "sell_spot_time", "sell_time")
+    price = first_of(contract, "exit_spot", "exit_tick", "sell_spot")
+    return None if when is None or price is None else (int(when), float(price))
+
+
+def is_closed(contract):
+    return bool(contract.get("is_sold")) or contract.get("status") in ("sold", "won", "lost")
 
 
 def snapshot(api, trade, contract, event, base_seconds, session_hours):
-    entry_time, entry = contract["entry_spot_time"], float(contract["entry_spot"])
+    entry_time, entry = entry_of(contract)
     side = trade["signal"]
     markers = [(side, "open", entry_time, entry)]
     last = entry_time
     title = f"{trade['symbol']} • {side.upper()} OPEN"
     if event == "close":
-        last = contract.get("exit_spot_time") or contract.get("sell_time")
-        exit_price = float(contract.get("exit_spot") or contract.get("sell_price"))
-        if contract.get("exit_spot") is None:
-            raise RuntimeError("exit price not available yet")
+        closed = exit_of(contract)
+        if closed is None:
+            raise RuntimeError(f"no exit price yet; Deriv sent: {sorted(contract)}")
+        last, exit_price = closed
         markers.append((side, "close", last, exit_price))
         title = f"{trade['symbol']} • {side.upper()} CLOSED • profit {contract.get('profit')}"
 
-    lines = [{"label": "Swing point", "price": trade["swing"], "color": "#38bdf8"}]
+    lines = []
+    if trade.get("swing") is not None:
+        lines.append({"label": "Swing point", "price": trade["swing"], "color": "#38bdf8"})
     limits = contract.get("limit_order") or {}
     for key, label, color in (("stop_loss", "SL", "#f43f5e"), ("take_profit", "TP", "#10b981")):
         value = (limits.get(key) or {}).get("value")
@@ -191,13 +220,14 @@ def update(api, base_seconds, session_hours):
     for trade in trades:
         try:
             contract = api.open_contract(trade["contract_id"])
-            if contract.get("entry_spot_time"):
-                if not trade["open_shot"]:
-                    snapshot(api, trade, contract, "open", base_seconds, session_hours)
-                    trade["open_shot"] = True
-                if contract.get("is_sold"):
-                    snapshot(api, trade, contract, "close", base_seconds, session_hours)
-                    continue                        # done, forget it
+            if entry_of(contract) is None:
+                raise RuntimeError(f"no entry price yet; Deriv sent: {sorted(contract)}")
+            if not trade["open_shot"]:
+                snapshot(api, trade, contract, "open", base_seconds, session_hours)
+                trade["open_shot"] = True
+            if is_closed(contract):
+                snapshot(api, trade, contract, "close", base_seconds, session_hours)
+                continue                            # done, forget it
         except Exception as e:
             trade["failures"] += 1
             log.warning("Screenshot failed for %s (try %d): %s",
@@ -207,6 +237,28 @@ def update(api, base_seconds, session_hours):
                 continue
         keep.append(trade)
     save_trades(keep)
+
+
+def one_trade(contract_id):
+    """Pictures of a trade that was already placed."""
+    import bot
+    from deriv import Deriv
+    api = Deriv()
+    api.connect()
+    try:
+        contract = api.open_contract(contract_id)
+        print("Deriv sent these fields:", ", ".join(sorted(contract)))
+        if entry_of(contract) is None:
+            raise SystemExit("No entry price in that reply. Send the line above to get it fixed.")
+        trade = {"contract_id": contract_id, "swing": None,
+                 "signal": "sell" if contract.get("contract_type") == "MULTDOWN" else "buy",
+                 "symbol": contract.get("underlying_symbol") or contract.get("underlying")
+                 or bot.SYMBOL}
+        hours = (bot.st.SESSION_START_HOUR, bot.st.SESSION_END_HOUR)
+        for event in ["open"] + (["close"] if is_closed(contract) else []):
+            snapshot(api, trade, contract, event, bot.CANDLE_SECONDS, hours)
+    finally:
+        api.close()
 
 
 def test():
@@ -227,7 +279,10 @@ def test():
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     if "--test" in sys.argv:
         test()
+    elif "--trade" in sys.argv[:-1]:
+        one_trade(int(sys.argv[sys.argv.index("--trade") + 1]))
     else:
         print(__doc__)
